@@ -1,5 +1,7 @@
 <script setup>
 import { useForm } from '@inertiajs/vue3';
+import { ref } from 'vue';
+import { createWorker } from 'tesseract.js';
 
 const form = useForm({
     nom: '',
@@ -7,7 +9,98 @@ const form = useForm({
     cip: '',
     formateurs: 'Benjamin SINAMA, Ansoitti Ali, Stéphanie PAYET, Christine CORRAL',
     notes_brutes: '',
+    texte_ocr: '',
 });
+
+// État pour l'OCR
+const uploadedFiles = ref([]);
+const isProcessing = ref(false);
+const ocrProgress = ref(0);
+const ocrStatus = ref('');
+
+// Ajouter des fichiers (IMAGES UNIQUEMENT)
+const handleFileUpload = (event) => {
+    const files = Array.from(event.target.files);
+    files.forEach(file => {
+        if (file.type.startsWith('image/')) {
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                uploadedFiles.value.push({
+                    id: Date.now() + Math.random(),
+                    file: file,
+                    preview: e.target.result,
+                    name: file.name,
+                    text: '',
+                    status: 'pending'
+                });
+            };
+            reader.readAsDataURL(file);
+        }
+    });
+    event.target.value = '';
+};
+
+// Supprimer un fichier
+const removeFile = (fileId) => {
+    uploadedFiles.value = uploadedFiles.value.filter(f => f.id !== fileId);
+};
+
+// Traiter tous les fichiers avec OCR
+const processAllFiles = async () => {
+    if (uploadedFiles.value.length === 0) return;
+    
+    isProcessing.value = true;
+    ocrProgress.value = 0;
+    
+    const worker = await createWorker('fra', 1, {
+        logger: (m) => {
+            if (m.status === 'recognizing text') {
+                ocrProgress.value = Math.round(m.progress * 100);
+            }
+        }
+    });
+    
+    let allText = [];
+    
+    for (let i = 0; i < uploadedFiles.value.length; i++) {
+        const fileData = uploadedFiles.value[i];
+        ocrStatus.value = `Traitement de ${fileData.name} (${i + 1}/${uploadedFiles.value.length})...`;
+        fileData.status = 'processing';
+        
+        try {
+            const { data: { text } } = await worker.recognize(fileData.preview);
+            fileData.text = text;
+            fileData.status = 'completed';
+            allText.push(`\n=== ${fileData.name} ===\n${text}`);
+        } catch (error) {
+            console.error('Erreur OCR:', error);
+            fileData.status = 'error';
+        }
+    }
+    
+    await worker.terminate();
+    
+    // Stocker le texte extrait
+    if (allText.length > 0) {
+        form.texte_ocr = allText.join('\n\n');
+    }
+    
+    isProcessing.value = false;
+    ocrStatus.value = 'Extraction terminée !';
+    
+    setTimeout(() => {
+        ocrStatus.value = '';
+        ocrProgress.value = 0;
+    }, 2000);
+};
+
+// Effacer tous les fichiers
+const clearAllFiles = () => {
+    uploadedFiles.value = [];
+    form.texte_ocr = '';
+    ocrProgress.value = 0;
+    ocrStatus.value = '';
+};
 
 const submit = () => {
     form.post(route('bilans-mpi.store'));
@@ -142,6 +235,170 @@ const submit = () => {
                     </div>
                 </div>
 
+                <!-- Scanner de Documents OCR (IMAGES UNIQUEMENT) -->
+                <div class="bg-white rounded-xl shadow-lg p-6">
+                    <div class="flex items-center justify-between mb-5">
+                        <div class="flex items-center">
+                            <div class="w-10 h-10 bg-orange-100 rounded-lg flex items-center justify-center mr-3">
+                                <svg class="w-6 h-6 text-orange-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                                </svg>
+                            </div>
+                            <div>
+                                <h2 class="text-xl font-semibold text-gray-800">
+                                    Scanner des Images (OCR)
+                                </h2>
+                                <p class="text-xs text-gray-500">
+                                    Téléchargez vos photos de notes manuscrites ou documents scannés
+                                </p>
+                            </div>
+                        </div>
+                        <button
+                            v-if="uploadedFiles.length > 0"
+                            type="button"
+                            @click="clearAllFiles"
+                            class="text-sm text-red-600 hover:text-red-800 font-medium transition"
+                        >
+                            Tout effacer
+                        </button>
+                    </div>
+
+                    <!-- Zone d'upload -->
+                    <div class="space-y-4">
+                        <label class="relative block">
+                            <input
+                                type="file"
+                                accept="image/*"
+                                multiple
+                                @change="handleFileUpload"
+                                class="hidden"
+                            />
+                            <div class="border-2 border-dashed border-orange-300 rounded-xl p-8 text-center cursor-pointer hover:border-orange-500 hover:bg-orange-50 transition-all duration-200">
+                                <div class="flex flex-col items-center">
+                                    <svg class="w-16 h-16 text-orange-400 mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+                                    </svg>
+                                    <p class="text-lg font-medium text-gray-700 mb-1">
+                                        Cliquez pour ajouter des images
+                                    </p>
+                                    <p class="text-sm text-gray-500">
+                                        ou glissez-déposez vos images ici
+                                    </p>
+                                    <p class="text-xs text-gray-400 mt-2">
+                                        JPG, PNG, GIF (plusieurs images possibles)
+                                    </p>
+                                </div>
+                            </div>
+                        </label>
+
+                        <!-- Liste des fichiers -->
+                        <div v-if="uploadedFiles.length > 0" class="space-y-3">
+                            <div
+                                v-for="file in uploadedFiles"
+                                :key="file.id"
+                                class="bg-gradient-to-r from-orange-50 to-yellow-50 rounded-lg p-4 flex items-center space-x-4 border border-orange-200"
+                            >
+                                <!-- Miniature -->
+                                <img
+                                    :src="file.preview"
+                                    :alt="file.name"
+                                    class="w-20 h-20 object-cover rounded-lg border-2 border-white shadow-sm flex-shrink-0"
+                                />
+                                
+                                <!-- Informations -->
+                                <div class="flex-1 min-w-0">
+                                    <p class="text-sm font-medium text-gray-800 truncate">
+                                        {{ file.name }}
+                                    </p>
+                                    <span
+                                        :class="{
+                                            'bg-gray-200 text-gray-700': file.status === 'pending',
+                                            'bg-blue-100 text-blue-700': file.status === 'processing',
+                                            'bg-green-100 text-green-700': file.status === 'completed',
+                                            'bg-red-100 text-red-700': file.status === 'error'
+                                        }"
+                                        class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium mt-1"
+                                    >
+                                        <svg v-if="file.status === 'processing'" class="animate-spin w-3 h-3 mr-1" fill="none" viewBox="0 0 24 24">
+                                            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                                            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                                        </svg>
+                                        {{ file.status === 'pending' ? 'En attente' : file.status === 'processing' ? 'Traitement...' : file.status === 'completed' ? 'Extrait' : 'Erreur' }}
+                                    </span>
+                                </div>
+                                
+                                <!-- Bouton supprimer -->
+                                <button
+                                    type="button"
+                                    @click="removeFile(file.id)"
+                                    class="text-red-500 hover:text-red-700 transition flex-shrink-0"
+                                >
+                                    <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 20 20">
+                                        <path fill-rule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clip-rule="evenodd" />
+                                    </svg>
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- Bouton de traitement OCR -->
+                        <div v-if="uploadedFiles.length > 0" class="flex items-center justify-between p-4 bg-gradient-to-r from-orange-100 to-yellow-100 rounded-lg border border-orange-200">
+                            <div>
+                                <p class="text-sm font-medium text-gray-800">
+                                    {{ uploadedFiles.length }} image(s) prête(s) à être traitée(s)
+                                </p>
+                                <p v-if="ocrStatus" class="text-xs text-orange-700 mt-1">
+                                    {{ ocrStatus }}
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                @click="processAllFiles"
+                                :disabled="isProcessing"
+                                class="px-6 py-3 bg-gradient-to-r from-orange-500 to-orange-600 text-white font-semibold rounded-lg shadow-md hover:from-orange-600 hover:to-orange-700 disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200 transform hover:scale-105"
+                            >
+                                <span v-if="isProcessing" class="flex items-center">
+                                    <svg class="animate-spin w-5 h-5 mr-2" fill="none" viewBox="0 0 24 24">
+                                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                                        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                                    </svg>
+                                    {{ ocrProgress }}%
+                                </span>
+                                <span v-else class="flex items-center">
+                                    <svg class="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                                    </svg>
+                                    Extraire le texte
+                                </span>
+                            </button>
+                        </div>
+
+                        <!-- Barre de progression -->
+                        <div v-if="isProcessing" class="w-full bg-gray-200 rounded-full h-2">
+                            <div
+                                class="bg-gradient-to-r from-orange-500 to-orange-600 h-2 rounded-full transition-all duration-300"
+                                :style="{ width: ocrProgress + '%' }"
+                            ></div>
+                        </div>
+
+                        <!-- Info box -->
+                        <div class="mt-3 p-3 bg-orange-50 rounded-lg border border-orange-200">
+                            <p class="text-sm text-orange-800">
+                                <strong>📸 Comment ça marche :</strong> Prenez en photo vos notes manuscrites ou scannez vos documents, puis cliquez sur "Extraire le texte". Le texte sera automatiquement ajouté à vos notes.
+                            </p>
+                            <ul class="text-xs text-orange-700 mt-2 ml-4 space-y-1">
+                                <li>✓ Support JPG, PNG, GIF</li>
+                                <li>✓ Notes manuscrites détectées</li>
+                                <li>✓ Plusieurs images possibles</li>
+                                <li>✓ Traitement 100% dans votre navigateur</li>
+                            </ul>
+                            <p class="text-xs text-orange-600 mt-2 font-medium">
+                                💡 Pour les PDF : convertissez-les d'abord en images (un outil en ligne comme pdf2jpg.net)
+                            </p>
+                        </div>
+                    </div>
+                </div>
+
                 <!-- Notes Brutes -->
                 <div class="bg-white rounded-xl shadow-lg p-6">
                     <div class="flex items-center mb-5">
@@ -183,12 +440,13 @@ Arrêt : Aucun"
                         ></textarea>
                         <div class="mt-2 p-3 bg-purple-50 rounded-lg">
                             <p class="text-sm text-purple-800">
-                                <strong>💡 Conseil :</strong> Écrivez librement vos observations. L'IA reformulera automatiquement en style professionnel :
+                                <strong>💡 Conseil :</strong> Écrivez librement vos observations ou utilisez l'OCR pour scanner vos notes. L'IA reformulera automatiquement en style professionnel :
                             </p>
                             <ul class="text-xs text-purple-700 mt-2 ml-4 space-y-1">
                                 <li>✓ Style télégraphique accepté</li>
                                 <li>✓ Abréviations comprises</li>
                                 <li>✓ Notes désorganisées OK</li>
+                                <li>✓ Texte extrait par OCR compatible</li>
                                 <li>✓ Minimum 50 caractères requis</li>
                             </ul>
                         </div>

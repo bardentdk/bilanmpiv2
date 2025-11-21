@@ -33,9 +33,15 @@ class BilanMPIController extends Controller
             'cip' => 'required|string|max:255',
             'formateurs' => 'required|string',
             'notes_brutes' => 'required|string|min:50',
+            'texte_ocr' => 'nullable|string', // Texte extrait par OCR côté client
         ]);
 
         try {
+            // Fusionner les notes brutes avec le texte OCR si présent
+            if (!empty($validated['texte_ocr'])) {
+                $validated['notes_brutes'] .= "\n\n=== INFORMATIONS EXTRAITES DES DOCUMENTS ===\n" . $validated['texte_ocr'];
+            }
+
             // Générer le bilan avec l'IA Groq
             $bilanGenere = $this->groqService->generateBilanMPI($validated);
 

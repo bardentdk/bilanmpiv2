@@ -14,11 +14,13 @@ class BilanMPI extends Model
         'cip',
         'formateurs',
         'notes_brutes',
+        'images',
         'bilan_genere',
     ];
 
     protected $casts = [
         'bilan_genere' => 'array',
+        'images' => 'array',
     ];
 
     /**
